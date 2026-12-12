@@ -6,7 +6,7 @@ from bot.weather_api import RAIN_CODES, SNOW_CODES
 
 HELP_TEXT = (
     "Я показую погоду і підказую, що вдягти 👕\n\n"
-    "• Напиши назву міста — і я покажу погоду на сьогодні\n"
+    "• Напиши назву міста — і я покажу погоду на сьогодні з погодинним графіком\n"
     "• 📅 Завтра, 🗓 10 днів, 📆 Місяць — прогноз для збережених міст\n"
     "  (якщо міст кілька, бот запитає, яке показати)\n"
     "• 📍 Погода тут — погода за твоєю геолокацією\n"
@@ -17,6 +17,7 @@ HELP_TEXT = (
 
 WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"]
 
+
 def _t(value: float) -> str:
     return f"{round(value):+d}°C".replace("+0", "0")
 
@@ -24,8 +25,11 @@ def _t(value: float) -> str:
 def _range(tmin: float, tmax: float) -> str:
     return f"{round(tmin):+d}…{round(tmax):+d}°C".replace("+0", "0")
 
+
 def _day(d: date) -> str:
     return f"{WEEKDAYS[d.weekday()]} {d:%d.%m}"
+
+
 def _emoji(code: int) -> str:
     if code == 0:
         return "☀️"
@@ -43,6 +47,7 @@ def _emoji(code: int) -> str:
         return "🌧"
     return "🌡"
 
+
 def _clothing(w: dict) -> list[str]:
     return ["", "👕 <b>Що вдягти:</b>"] + [f"• {tip}" for tip in recommend(w)]
 
@@ -57,6 +62,7 @@ def format_weather(city_name: str, w: dict) -> str:
     ]
     return "\n".join(lines + _clothing(w))
 
+
 def format_tomorrow(city_name: str, w: dict) -> str:
     lines = [
         f"🌤 <b>{escape(city_name)}</b> — завтра, {_day(w['date'])}",
@@ -67,6 +73,7 @@ def format_tomorrow(city_name: str, w: dict) -> str:
     ]
     return "\n".join(lines + _clothing(w))
 
+
 def _daily_lines(days: list[dict]) -> list[str]:
     lines = []
     for d in days:
@@ -75,6 +82,7 @@ def _daily_lines(days: list[dict]) -> list[str]:
             line += f"  ☔ {round(d['pop'] * 100)}%"
         lines.append(line)
     return lines
+
 
 def format_daily(city_name: str, days: list[dict]) -> str:
     header = [f"📅 <b>{escape(city_name)}</b> — прогноз на {len(days)} днів", ""]

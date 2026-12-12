@@ -5,12 +5,15 @@ from bot import config
 
 pool = AsyncConnectionPool(config.DB_CONNINFO, open=False, kwargs={"row_factory": dict_row})
 
+
 async def open_pool() -> None:
     await pool.open()
     await pool.wait()
 
+
 async def close_pool() -> None:
     await pool.close()
+
 
 async def upsert_user(telegram_id: int, username: str | None, first_name: str | None) -> None:
     async with pool.connection() as conn:
@@ -39,6 +42,7 @@ async def toggle_notifications(telegram_id: int) -> bool:
         row = await cur.fetchone()
         return row["notifications_enabled"]
 
+
 async def get_or_create_city(name: str, country: str, lat: float, lon: float) -> int:
     async with pool.connection() as conn:
         cur = await conn.execute(
@@ -53,10 +57,12 @@ async def get_or_create_city(name: str, country: str, lat: float, lon: float) ->
         row = await cur.fetchone()
         return row["id"]
 
+
 async def get_city(city_id: int) -> dict | None:
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT * FROM cities WHERE id = %s", (city_id,))
         return await cur.fetchone()
+
 
 async def add_user_city(user_id: int, city_id: int) -> bool:
     async with pool.connection() as conn:
@@ -72,6 +78,7 @@ async def add_user_city(user_id: int, city_id: int) -> bool:
         )
         return cur.rowcount > 0
 
+
 async def list_user_cities(user_id: int) -> list[dict]:
     async with pool.connection() as conn:
         cur = await conn.execute(
@@ -86,6 +93,7 @@ async def list_user_cities(user_id: int) -> list[dict]:
         )
         return await cur.fetchall()
 
+
 async def set_default_city(user_id: int, city_id: int) -> None:
     async with pool.connection() as conn:
         await conn.execute(
@@ -95,6 +103,7 @@ async def set_default_city(user_id: int, city_id: int) -> None:
             "UPDATE user_cities SET is_default = TRUE WHERE user_id = %s AND city_id = %s",
             (user_id, city_id),
         )
+
 
 async def remove_user_city(user_id: int, city_id: int) -> None:
     async with pool.connection() as conn:
@@ -114,6 +123,7 @@ async def remove_user_city(user_id: int, city_id: int) -> None:
                 """,
                 (user_id, user_id),
             )
+
 
 async def get_morning_recipients() -> list[dict]:
     async with pool.connection() as conn:

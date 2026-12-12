@@ -33,13 +33,16 @@ WEATHER_CODES = {
 RAIN_CODES = set(range(51, 68)) | {80, 81, 82, 95, 96, 99}
 SNOW_CODES = {71, 73, 75, 77, 85, 86}
 
+
 def describe(code: int) -> str:
     return WEATHER_CODES.get(code, "без опису")
+
 
 async def _get(url: str, **params) -> dict:
     response = await client.get(url, params=params)
     response.raise_for_status()
     return response.json()
+
 
 async def find_city(query: str) -> dict | None:
     data = await _get(GEOCODING_URL, name=query, count=1, language="uk", format="json")
@@ -77,6 +80,7 @@ async def get_today_weather(lat: float, lon: float) -> dict:
     )
     return summarize_today(data)
 
+
 def summarize_today(data: dict) -> dict:
     current = data["current"]
     hourly = data["hourly"]
@@ -105,7 +109,15 @@ def summarize_today(data: dict) -> dict:
         "rain": any(c in RAIN_CODES for c in codes),
         "snow": any(c in SNOW_CODES for c in codes),
         "description_day": describe(day_code),
+        "hourly": {
+            "hours": [int(t[11:13]) for t in hourly["time"]],
+            "temp": hourly["temperature_2m"],
+            "feels": hourly["apparent_temperature"],
+            "pop": [p or 0 for p in hourly["precipitation_probability"]],
+        },
+        "now_hour": int(current["time"][11:13]) + int(current["time"][14:16]) / 60,
     }
+
 
 async def get_tomorrow_weather(lat: float, lon: float) -> dict:
     data = await _get(
@@ -134,6 +146,7 @@ def summarize_tomorrow(data: dict) -> dict:
         "description_day": describe(Counter(codes).most_common(1)[0][0]),
     }
 
+
 async def get_daily_forecast(lat: float, lon: float, days: int) -> list[dict]:
     data = await _get(
         FORECAST_URL, latitude=lat, longitude=lon,
@@ -157,6 +170,7 @@ def parse_daily(data: dict) -> list[dict]:
         for i, t in enumerate(d["time"])
         if d["temperature_2m_max"][i] is not None
     ]
+
 
 def _years_ago(d: date, n: int) -> date:
     try:

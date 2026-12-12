@@ -23,6 +23,7 @@ from telegram.ext import (
 )
 
 from bot import config, db, weather_api
+from bot.chart import render_hourly_chart
 from bot.messages import HELP_TEXT, format_daily, format_month, format_tomorrow, format_weather
 
 logging.basicConfig(format="%(asctime)s %(levelname)s %(name)s: %(message)s", level=logging.INFO)
@@ -47,12 +48,15 @@ MAIN_KEYBOARD = ReplyKeyboardMarkup(
     resize_keyboard=True,
 )
 
+
 def button(text: str) -> filters.MessageFilter:
     return filters.Regex(f"^{re.escape(text)}$")
+
 
 async def register(update: Update) -> None:
     user = update.effective_user
     await db.upsert_user(user.id, user.username, user.first_name)
+
 
 def forecast_row(city_id: int) -> list[InlineKeyboardButton]:
     return [
@@ -61,13 +65,16 @@ def forecast_row(city_id: int) -> list[InlineKeyboardButton]:
         InlineKeyboardButton("Місяць", callback_data=f"m30:{city_id}"),
     ]
 
+
 def forecast_buttons(city_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([forecast_row(city_id)])
+
 
 def save_button(city_id: int) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [forecast_row(city_id), [InlineKeyboardButton("➕ Зберегти місто", callback_data=f"save:{city_id}")]]
     )
+
 
 async def forecast_text(kind: str, city: dict) -> str:
     lat, lon = float(city["latitude"]), float(city["longitude"])
@@ -78,9 +85,32 @@ async def forecast_text(kind: str, city: dict) -> str:
     days, climate = await weather_api.get_month_outlook(lat, lon)
     return format_month(city["name"], days, climate)
 
+
 async def default_city(user_id: int) -> dict | None:
     cities = await db.list_user_cities(user_id)
     return next((c for c in cities if c["is_default"]), None)
+
+
+async def make_chart(w: dict) -> bytes | None:
+    try:
+        return await asyncio.to_thread(render_hourly_chart, w["hourly"], w["now_hour"])
+    except Exception:
+        logger.exception("Не вдалося намалювати графік")
+        return None
+
+
+async def send_today(
+    bot, chat_id: int, city_name: str, w: dict,
+    reply_markup: InlineKeyboardMarkup | None = None, greeting: str = "", chart: bytes | None = None,
+) -> None:
+    text = greeting + format_weather(city_name, w)
+    if chart is None:
+        chart = await make_chart(w)
+    if chart and len(text) <= 1024:
+        await bot.send_photo(chat_id, chart, caption=text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
+    else:
+        await bot.send_message(chat_id, text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await register(update)
@@ -90,6 +120,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         reply_markup=MAIN_KEYBOARD,
         parse_mode=ParseMode.HTML,
     )
+
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(HELP_TEXT, reply_markup=MAIN_KEYBOARD)
@@ -101,11 +132,11 @@ async def morning_now(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await update.message.reply_text("Спершу збережи хоча б одне місто 🏙")
         return
     w = await weather_api.get_today_weather(float(default["latitude"]), float(default["longitude"]))
-    await update.message.reply_text(
-        "Доброго ранку! ☀️\n\n" + format_weather(default["name"], w),
-        reply_markup=forecast_buttons(default["id"]),
-        parse_mode=ParseMode.HTML,
+    await send_today(
+        context.bot, update.effective_chat.id, default["name"], w,
+        reply_markup=forecast_buttons(default["id"]), greeting="Доброго ранку! ☀️\n\n",
     )
+
 
 FORECAST_TITLES = {"tmr": "на завтра", "d10": "на 10 днів", "m30": "на місяць"}
 
@@ -126,6 +157,7 @@ async def forecast_for_default(update: Update, kind: str) -> None:
             await forecast_text(kind, city), reply_markup=forecast_buttons(city["id"]), parse_mode=ParseMode.HTML
         )
         return
+
     rows = [
         [InlineKeyboardButton(("⭐ " if c["is_default"] else "") + c["name"], callback_data=f"{kind}:{c['id']}")]
         for c in cities
@@ -134,17 +166,20 @@ async def forecast_for_default(update: Update, kind: str) -> None:
         f"Для якого міста показати прогноз {FORECAST_TITLES[kind]}?", reply_markup=InlineKeyboardMarkup(rows)
     )
 
+
 async def tomorrow_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await forecast_for_default(update, "tmr")
+
 
 async def ten_days_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await forecast_for_default(update, "d10")
 
+
 async def month_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await forecast_for_default(update, "m30")
 
+
 async def city_search(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Будь-який текст, що не є кнопкою, вважаємо назвою міста."""
     await register(update)
     city = await weather_api.find_city(update.message.text.strip())
     if not city:
@@ -152,9 +187,8 @@ async def city_search(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         return
     city_id = await db.get_or_create_city(city["name"], city["country"], city["lat"], city["lon"])
     w = await weather_api.get_today_weather(city["lat"], city["lon"])
-    await update.message.reply_text(
-        format_weather(city["name"], w), reply_markup=save_button(city_id), parse_mode=ParseMode.HTML
-    )
+    await send_today(context.bot, update.effective_chat.id, city["name"], w, reply_markup=save_button(city_id))
+
 
 async def location_weather(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await register(update)
@@ -164,11 +198,10 @@ async def location_weather(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     if city:
         city_id = await db.get_or_create_city(city["name"], city["country"], city["lat"], city["lon"])
-        await update.message.reply_text(
-            format_weather(city["name"], w), reply_markup=save_button(city_id), parse_mode=ParseMode.HTML
-        )
+        await send_today(context.bot, update.effective_chat.id, city["name"], w, reply_markup=save_button(city_id))
     else:
-        await update.message.reply_text(format_weather("Твоє місце", w), parse_mode=ParseMode.HTML)
+        await send_today(context.bot, update.effective_chat.id, "Твоє місце", w)
+
 
 async def cities_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
     cities = await db.list_user_cities(user_id)
@@ -191,10 +224,12 @@ async def cities_view(user_id: int) -> tuple[str, InlineKeyboardMarkup | None]:
     )
     return text, InlineKeyboardMarkup(rows)
 
+
 async def my_cities(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await register(update)
     text, markup = await cities_view(update.effective_user.id)
     await update.message.reply_text(text, reply_markup=markup)
+
 
 async def toggle_notify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await register(update)
@@ -207,6 +242,7 @@ async def toggle_notify(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     else:
         text = "🔕 Ранкове сповіщення вимкнено."
     await update.message.reply_text(text)
+
 
 async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
@@ -224,9 +260,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await query.answer()
         city = await db.get_city(city_id)
         w = await weather_api.get_today_weather(float(city["latitude"]), float(city["longitude"]))
-        await query.message.reply_text(
-            format_weather(city["name"], w), reply_markup=forecast_buttons(city_id), parse_mode=ParseMode.HTML
-        )
+        await send_today(context.bot, query.message.chat_id, city["name"], w, reply_markup=forecast_buttons(city_id))
 
     elif action in ("tmr", "d10", "m30"):
         await query.answer()
@@ -248,22 +282,21 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
             if "not modified" not in str(e):
                 raise
 
+
 async def send_morning(context: ContextTypes.DEFAULT_TYPE) -> None:
     recipients = await db.get_morning_recipients()
     logger.info("Ранкова розсилка: %d користувачів", len(recipients))
-    cache: dict[int, dict] = {}
+    cache: dict[int, tuple[dict, bytes | None]] = {}
 
     for r in recipients:
         try:
             if r["city_id"] not in cache:
-                cache[r["city_id"]] = await weather_api.get_today_weather(
-                    float(r["latitude"]), float(r["longitude"])
-                )
-            await context.bot.send_message(
-                r["telegram_id"],
-                "Доброго ранку! ☀️\n\n" + format_weather(r["name"], cache[r["city_id"]]),
-                reply_markup=forecast_buttons(r["city_id"]),
-                parse_mode=ParseMode.HTML,
+                w = await weather_api.get_today_weather(float(r["latitude"]), float(r["longitude"]))
+                cache[r["city_id"]] = (w, await make_chart(w))
+            w, chart = cache[r["city_id"]]
+            await send_today(
+                context.bot, r["telegram_id"], r["name"], w,
+                reply_markup=forecast_buttons(r["city_id"]), greeting="Доброго ранку! ☀️\n\n", chart=chart,
             )
         except Forbidden:
             logger.info("Користувач %s заблокував бота", r["telegram_id"])
@@ -271,10 +304,12 @@ async def send_morning(context: ContextTypes.DEFAULT_TYPE) -> None:
             logger.exception("Не вдалося надіслати повідомлення %s", r["telegram_id"])
         await asyncio.sleep(0.05)
 
+
 async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
     logger.error("Помилка під час обробки", exc_info=context.error)
     if isinstance(update, Update) and update.effective_message:
         await update.effective_message.reply_text("😕 Щось пішло не так. Спробуй, будь ласка, пізніше.")
+
 
 async def on_startup(app: Application) -> None:
     await db.open_pool()
@@ -287,9 +322,11 @@ async def on_startup(app: Application) -> None:
     )
     logger.info("Бот запущено. Розсилка щодня о %s", config.NOTIFY_TIME.strftime("%H:%M %Z"))
 
+
 async def on_shutdown(app: Application) -> None:
     await db.close_pool()
     await weather_api.client.aclose()
+
 
 def main() -> None:
     app = (
@@ -317,6 +354,7 @@ def main() -> None:
     app.job_queue.run_daily(send_morning, time=config.NOTIFY_TIME, name="morning")
 
     app.run_polling(allowed_updates=Update.ALL_TYPES)
+
 
 if __name__ == "__main__":
     main()

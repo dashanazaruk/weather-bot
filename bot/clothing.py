@@ -8,11 +8,13 @@ LAYERS = [
 ]
 HOT = "легкий одяг: шорти, сукня або футболка, відкрите взуття"
 
+
 def base_outfit(feels_like: float) -> str:
     for limit, outfit in LAYERS:
         if feels_like <= limit:
             return outfit
     return HOT
+
 
 def recommend(w: dict) -> list[str]:
     tips = [base_outfit(w["feels_min"]).capitalize()]
