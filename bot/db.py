@@ -1,4 +1,3 @@
-"""Робота з базою даних PostgreSQL."""
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
 
@@ -6,17 +5,14 @@ from bot import config
 
 pool = AsyncConnectionPool(config.DB_CONNINFO, open=False, kwargs={"row_factory": dict_row})
 
-
 async def open_pool() -> None:
     await pool.open()
     await pool.wait()
-
 
 async def close_pool() -> None:
     await pool.close()
 
 async def upsert_user(telegram_id: int, username: str | None, first_name: str | None) -> None:
-    """Додає нового користувача або оновлює ім'я існуючого."""
     async with pool.connection() as conn:
         await conn.execute(
             """
@@ -31,7 +27,6 @@ async def upsert_user(telegram_id: int, username: str | None, first_name: str | 
 
 
 async def toggle_notifications(telegram_id: int) -> bool:
-    """Вмикає/вимикає ранкове сповіщення. Повертає новий стан."""
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -45,7 +40,6 @@ async def toggle_notifications(telegram_id: int) -> bool:
         return row["notifications_enabled"]
 
 async def get_or_create_city(name: str, country: str, lat: float, lon: float) -> int:
-    """Повертає id міста; якщо такого ще немає в довіднику, додає його."""
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -65,8 +59,6 @@ async def get_city(city_id: int) -> dict | None:
         return await cur.fetchone()
 
 async def add_user_city(user_id: int, city_id: int) -> bool:
-    """Зберігає місто користувачу. Перше збережене місто автоматично стає основним.
-    Повертає False, якщо місто вже було в списку."""
     async with pool.connection() as conn:
         cur = await conn.execute(
             """
@@ -95,7 +87,6 @@ async def list_user_cities(user_id: int) -> list[dict]:
         return await cur.fetchall()
 
 async def set_default_city(user_id: int, city_id: int) -> None:
-    """Робить місто основним (для ранкової розсилки)."""
     async with pool.connection() as conn:
         await conn.execute(
             "UPDATE user_cities SET is_default = FALSE WHERE user_id = %s", (user_id,)
@@ -106,7 +97,6 @@ async def set_default_city(user_id: int, city_id: int) -> None:
         )
 
 async def remove_user_city(user_id: int, city_id: int) -> None:
-    """Видаляє місто зі списку. Якщо воно було основним, основним стає найстаріше з решти."""
     async with pool.connection() as conn:
         cur = await conn.execute(
             "DELETE FROM user_cities WHERE user_id = %s AND city_id = %s RETURNING is_default",
@@ -126,7 +116,6 @@ async def remove_user_city(user_id: int, city_id: int) -> None:
             )
 
 async def get_morning_recipients() -> list[dict]:
-    """Усі користувачі з увімкненим сповіщенням разом з їхнім основним містом."""
     async with pool.connection() as conn:
         cur = await conn.execute(
             """

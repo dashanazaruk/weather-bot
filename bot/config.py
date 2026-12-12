@@ -1,4 +1,3 @@
-"""Налаштування бота. Усі секрети беруться з файлу .env."""
 import os
 from datetime import time
 from zoneinfo import ZoneInfo
