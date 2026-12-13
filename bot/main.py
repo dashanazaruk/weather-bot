@@ -35,13 +35,13 @@ BTN_CITIES = "🏙 Мої міста"
 BTN_NOTIFY = "🔔 Ранкове сповіщення"
 BTN_HELP = "ℹ️ Допомога"
 BTN_TOMORROW = "📅 Завтра"
-BTN_10DAYS = "🗓 10 днів"
-BTN_MONTH = "📆 Місяць"
+BTN_7DAYS = "🗓 7 днів"
+BTN_16DAYS = "📆 16 днів"
 
 MAIN_KEYBOARD = ReplyKeyboardMarkup(
     [
         [KeyboardButton(BTN_LOCATION, request_location=True)],
-        [BTN_TOMORROW, BTN_10DAYS, BTN_MONTH],
+        [BTN_TOMORROW, BTN_7DAYS, BTN_16DAYS],
         [BTN_CITIES, BTN_NOTIFY],
         [BTN_HELP],
     ],
@@ -61,8 +61,8 @@ async def register(update: Update) -> None:
 def forecast_row(city_id: int) -> list[InlineKeyboardButton]:
     return [
         InlineKeyboardButton("Завтра", callback_data=f"tmr:{city_id}"),
-        InlineKeyboardButton("10 днів", callback_data=f"d10:{city_id}"),
-        InlineKeyboardButton("Місяць", callback_data=f"m30:{city_id}"),
+        InlineKeyboardButton("7 днів", callback_data=f"d7:{city_id}"),
+        InlineKeyboardButton("16 днів", callback_data=f"d16:{city_id}"),
     ]
 
 
@@ -80,10 +80,8 @@ async def forecast_text(kind: str, city: dict) -> str:
     lat, lon = float(city["latitude"]), float(city["longitude"])
     if kind == "tmr":
         return format_tomorrow(city["name"], await weather_api.get_tomorrow_weather(lat, lon))
-    if kind == "d10":
-        return format_daily(city["name"], await weather_api.get_daily_forecast(lat, lon, 10))
-    days, climate = await weather_api.get_month_outlook(lat, lon)
-    return format_month(city["name"], days, climate)
+    days = 7 if kind == "d7" else weather_api.FORECAST_MAX_DAYS
+    return format_daily(city["name"], await weather_api.get_daily_forecast(lat, lon, days))
 
 
 async def default_city(user_id: int) -> dict | None:
@@ -121,7 +119,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         parse_mode=ParseMode.HTML,
     )
 
-
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(HELP_TEXT, reply_markup=MAIN_KEYBOARD)
 
@@ -137,9 +134,7 @@ async def morning_now(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         reply_markup=forecast_buttons(default["id"]), greeting="Доброго ранку! ☀️\n\n",
     )
 
-
-FORECAST_TITLES = {"tmr": "на завтра", "d10": "на 10 днів", "m30": "на місяць"}
-
+FORECAST_TITLES = {"tmr": "на завтра", "d7": "на 7 днів", "d16": "на 16 днів"}
 
 async def forecast_for_default(update: Update, kind: str) -> None:
     await register(update)
@@ -170,13 +165,11 @@ async def forecast_for_default(update: Update, kind: str) -> None:
 async def tomorrow_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await forecast_for_default(update, "tmr")
 
+async def week_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await forecast_for_default(update, "d7")
 
-async def ten_days_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await forecast_for_default(update, "d10")
-
-
-async def month_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    await forecast_for_default(update, "m30")
+async def sixteen_days_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await forecast_for_default(update, "d16")
 
 
 async def city_search(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -262,7 +255,7 @@ async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         w = await weather_api.get_today_weather(float(city["latitude"]), float(city["longitude"]))
         await send_today(context.bot, query.message.chat_id, city["name"], w, reply_markup=forecast_buttons(city_id))
 
-    elif action in ("tmr", "d10", "m30"):
+    elif action in ("tmr", "d7", "d16"):
         await query.answer()
         city = await db.get_city(city_id)
         text = await forecast_text(action, city)
@@ -345,8 +338,8 @@ def main() -> None:
     app.add_handler(MessageHandler(button(BTN_NOTIFY), toggle_notify))
     app.add_handler(MessageHandler(button(BTN_HELP), help_command))
     app.add_handler(MessageHandler(button(BTN_TOMORROW), tomorrow_button))
-    app.add_handler(MessageHandler(button(BTN_10DAYS), ten_days_button))
-    app.add_handler(MessageHandler(button(BTN_MONTH), month_button))
+    app.add_handler(MessageHandler(button(BTN_7DAYS), week_button))
+    app.add_handler(MessageHandler(button(BTN_16DAYS), sixteen_days_button))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, city_search))
     app.add_handler(CallbackQueryHandler(on_callback))
     app.add_error_handler(on_error)

@@ -1,8 +1,7 @@
-import asyncio
 import logging
 import time
 from collections import Counter
-from datetime import date, timedelta
+from datetime import date
 
 import httpx
 
@@ -26,7 +25,6 @@ client = httpx.AsyncClient(
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
-ARCHIVE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
 HOURLY_VARS = "temperature_2m,apparent_temperature,precipitation_probability,weather_code,wind_speed_10m"
 DAILY_VARS = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,wind_speed_10m_max"
@@ -184,50 +182,3 @@ def parse_daily(data: dict) -> list[dict]:
         for i, t in enumerate(d["time"])
         if d["temperature_2m_max"][i] is not None
     ]
-
-
-def _years_ago(d: date, n: int) -> date:
-    try:
-        return d.replace(year=d.year - n)
-    except ValueError:
-        return d.replace(year=d.year - n, day=28)
-
-
-async def get_month_outlook(lat: float, lon: float, years: int = 3) -> tuple[list[dict], list[dict]]:
-    forecast = await get_daily_forecast(lat, lon, FORECAST_MAX_DAYS)
-
-    start = (forecast[-1]["date"] if forecast else date.today()) + timedelta(days=1)
-    end = start + timedelta(days=13)
-
-    async def one_year(n: int) -> dict:
-        return await _get(
-            ARCHIVE_URL, latitude=lat, longitude=lon,
-            start_date=_years_ago(start, n).isoformat(), end_date=_years_ago(end, n).isoformat(),
-            daily="temperature_2m_max,temperature_2m_min,precipitation_sum", timezone="auto",
-        )
-
-    history = await asyncio.gather(*(one_year(n) for n in range(1, years + 1)))
-    return forecast, summarize_climate(history, start)
-
-
-def summarize_climate(history: list[dict], start: date) -> list[dict]:
-    weeks = []
-    for w in range(2):
-        tmin, tmax, rainy_days = [], [], 0
-        for year in history:
-            d = year["daily"]
-            for i in range(w * 7, min(w * 7 + 7, len(d["time"]))):
-                if d["temperature_2m_min"][i] is not None:
-                    tmin.append(d["temperature_2m_min"][i])
-                    tmax.append(d["temperature_2m_max"][i])
-                if (d["precipitation_sum"][i] or 0) >= 1:
-                    rainy_days += 1
-        if tmin:
-            weeks.append({
-                "start": start + timedelta(days=w * 7),
-                "end": start + timedelta(days=w * 7 + 6),
-                "tmin": sum(tmin) / len(tmin),
-                "tmax": sum(tmax) / len(tmax),
-                "rainy_days": round(rainy_days / len(history)),
-            })
-    return weeks
