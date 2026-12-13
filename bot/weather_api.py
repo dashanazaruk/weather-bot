@@ -1,12 +1,26 @@
 import asyncio
+import logging
+import time
 from collections import Counter
 from datetime import date, timedelta
 
 import httpx
 
+logger = logging.getLogger(__name__)
+
+async def _on_request(request: httpx.Request) -> None:
+    request.extensions["started"] = time.perf_counter()
+
+async def _on_response(response: httpx.Response) -> None:
+    request = response.request
+    elapsed = (time.perf_counter() - request.extensions.get("started", time.perf_counter())) * 1000
+    logger.info("%s %s%s -> %d (%.0f мс)", request.method, request.url.host, request.url.path,
+                response.status_code, elapsed)
+
 client = httpx.AsyncClient(
     timeout=10,
     headers={"User-Agent": "WeatherClothesBot/1.0 (coursework, LNU)"},
+    event_hooks={"request": [_on_request], "response": [_on_response]},
 )
 
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
